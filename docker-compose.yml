@@ -1,0 +1,65 @@
+version: '3.8'
+
+services:
+  vllm-flask:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    container_name: vllm-flask-app
+    ports:
+      - "5000:5000"  # Flask web interface
+      - "8000:8000"  # vLLM API server
+    environment:
+      - MODEL_NAME=meta-llama/Llama-3-8B-Instruct
+      - VLLM_PORT=8000
+      - FLASK_PORT=5000
+      - GPU_MEMORY_UTILIZATION=0.9
+      - MAX_MODEL_LEN=4096
+      - TENSOR_PARALLEL_SIZE=1
+      - VLLM_FLASH_ATTN_VERSION=2
+      - CUDA_VISIBLE_DEVICES=0
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface  # Cache HuggingFace models
+      - ./logs:/app/logs  # Optional: mount logs directory
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - vllm-network
+
+  # Optional: Add a reverse proxy for production
+  nginx:
+    image: nginx:alpine
+    container_name: vllm-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      # - ./ssl:/etc/nginx/ssl:ro  # Uncomment for SSL certificates
+    depends_on:
+      - vllm-flask
+    networks:
+      - vllm-network
+    restart: unless-stopped
+    profiles:
+      - production
+
+networks:
+  vllm-network:
+    driver: bridge
+
+volumes:
+  huggingface_cache:
+    driver: local
